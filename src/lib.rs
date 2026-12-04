@@ -72,9 +72,9 @@ pub struct MaildropLock {
     /// Who it logs in as; where its Location names a secret, the secret's
     /// password replaces the password here at each login.
     login: Login,
-    /// The secret its Location names, read at each login (ADR-0019,
-    /// amendment 2026-11-25).
-    secret: Option<transport::Secured>,
+    /// The identity its Location presents, its own secret, read at each
+    /// login (ADR-0019, amendments 2026-11-25 and 2026-12-03).
+    presenting: Option<transport::Presenting>,
     timeout: Option<Duration>,
 }
 
@@ -86,7 +86,12 @@ impl MaildropLock {
     /// # Errors
     /// Where the secret is not set, is no password, or could not be read.
     fn presented(&self) -> Result<Login> {
-        transport::secured::logged_in(&self.login, self.secret.as_ref(), "pop3")
+        transport::presenting::logged_in(
+            &self.login,
+            self.presenting.as_ref(),
+            &transport::Channel::clear(),
+            "pop3",
+        )
     }
 
     /// Connect and log in, taking the maildrop lock: each session reads the
@@ -141,7 +146,7 @@ impl Pop3Transport {
             lock: MaildropLock {
                 server,
                 login,
-                secret: None,
+                presenting: None,
                 timeout: None,
             },
             refused: RefusedMail::default(),
@@ -274,10 +279,14 @@ impl Configured for Pop3Transport {
         Ok(transport)
     }
 
-    /// The password the Location's secret holds, as `PASS` for its `user`,
-    /// read at each login.
-    fn secured_by(mut self, secret: transport::Secured) -> Result<Self> {
-        self.lock.secret = Some(secret);
+    /// USER and PASS present a user and its password. POP3 only receives,
+    /// so a Location of it presents its own secret alone, never a Party's.
+    const FRAMES: &'static [transport::Frame] = &[transport::Frame::Login];
+
+    /// The password the identity presents, as `PASS` for its `user`, read
+    /// at each login.
+    fn presenting(mut self, presenting: transport::Presenting) -> Result<Self> {
+        self.lock.presenting = Some(presenting);
         Ok(self)
     }
 }
@@ -605,7 +614,7 @@ mod tests {
         ];
         let near = Pop3Transport::open(&format!("pop3://{address}"), Applies::Receive, &given)
             .expect("built")
-            .secured_by(kept.secured("partner-x.pop3"))
+            .presenting(kept.presenting("partner-x.pop3"))
             .expect("kept");
         let unset = near.receive().expect_err("not set");
         assert!(unset.retryable, "asked again at the next login");
