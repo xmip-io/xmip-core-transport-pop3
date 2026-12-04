@@ -1,6 +1,6 @@
 # xmip-core-transport-pop3
 
-POP3 transport: one collected message is one Stream; a Receive Location takes the maildrop, retrieves and deletes, the deletes committed at QUIT. RFC 1939. A technology of [xmip-core-transport](https://github.com/IlleNilsson/xmip-core-transport).
+POP3 transport: one collected message is one Stream; a Receive Location takes the maildrop, retrieves and deletes, the deletes committed at QUIT. RFC 1939. A technology of [xmip-core-transport](https://github.com/xmip-io/xmip-core-transport).
 
 The login is the transport capability's `Login`: `USER` the Location's `user`, and `PASS` the password of the secret the Location names, read at each login, the maildrop lock's check among them (ADR-0019, amendment 2026-11-25). Until 2026-11-25 a Location naming a secret was refused as the node started. The far end `Session` is handed a `net::login::Check` and admits a `PASS` only where it admits the user `USER` named, answering any other `-ERR [AUTH]` (RFC 3206) and serving nothing but the login and `QUIT` before; until the same day it took any login.
 
@@ -17,4 +17,4 @@ What a Location of this technology is configured with is two `const`s in its `de
 ## Verification
 
 The included workflow is manual-only and calls the versioned shared workflow at
-`IlleNilsson/.github@v1`.
+`xmip-io/.github@v1`.

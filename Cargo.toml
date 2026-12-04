@@ -3,7 +3,7 @@ name = "xmip-core-transport-pop3"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-transport-pop3"
+repository = "https://github.com/xmip-io/xmip-core-transport-pop3"
 description = "POP3 transport: one collected message is one Stream; a Receive Location takes the maildrop, retrieves and deletes, the deletes committed at QUIT. RFC 1939. A xmip-core-transport technology."
 publish.workspace = true
 
