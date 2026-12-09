@@ -376,12 +376,12 @@ mod tests {
 
     #[test]
     fn pop3_declares_its_settings_and_reads_through_them() {
-        use xcore::settings::Given;
-        assert_eq!(Pop3Transport::SETTINGS.problems(), Vec::<String>::new());
+        use xcore::settings::{Given, given};
+        Pop3Transport::SETTINGS.assert_sound();
         let given = [
-            ("user".to_string(), Given::Text("orders".to_string())),
+            given("user", "orders"),
             ("delete_after_retrieve".to_string(), Given::Boolean(false)),
-            ("timeout".to_string(), Given::Text("2s".to_string())),
+            given("timeout", "2s"),
         ];
         let built = Pop3Transport::open("mail:110", Applies::Receive, &given).expect("built");
         assert_eq!(built.server, "mail:110");
@@ -602,16 +602,13 @@ mod tests {
     fn the_password_is_the_locations_secret_read_at_each_login() {
         use transport::secured::Kept;
         use xcore::SecretKind::Password;
-        use xcore::settings::Given;
+        use xcore::settings::given;
         let kept = std::sync::Arc::new(Kept::default());
         let drawn = Kept::drawn();
         let far_end =
             Pop3Transport::new("127.0.0.1:0", login()).timing_out_after(Duration::from_secs(2));
         let (listener, address) = far_end.bind().expect("binding");
-        let given = [
-            ("user".to_string(), Given::Text("orders".to_string())),
-            ("timeout".to_string(), Given::Text("2s".to_string())),
-        ];
+        let given = [given("user", "orders"), given("timeout", "2s")];
         let near = Pop3Transport::open(&format!("pop3://{address}"), Applies::Receive, &given)
             .expect("built")
             .presenting(kept.presenting("partner-x.pop3"))
