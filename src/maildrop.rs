@@ -42,6 +42,7 @@ pub type RefusedMail = Refused<String, Option<u64>>;
 
 /// The session a receive listed on, held until its messages' last verdict
 /// (`transport::together`).
+#[derive(Debug)]
 pub struct Maildrop {
     /// `None` once it has quit.
     client: Mutex<Option<Client>>,
@@ -153,8 +154,9 @@ impl Maildrop {
     }
 }
 
-/// A hash of a message's bytes: what says it is the one refused.
-fn digest(bytes: &[u8]) -> u64 {
+/// A hash of a message's bytes: what says it is the one refused, and what
+/// a session's `UIDL` unique-id is made of ([`crate::session`]).
+pub(crate) fn digest(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     hasher.write(bytes);
     hasher.finish()

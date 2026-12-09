@@ -13,7 +13,6 @@
 //! command but the login's and `QUIT` is served until then. Until
 //! 2026-11-25 the session took any login.
 
-use std::hash::{DefaultHasher, Hasher};
 use std::io::{BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
@@ -22,12 +21,14 @@ use net::login::{Check, Offer, Offered};
 use transport::error::{Result, classify};
 use transport::socket;
 
+use crate::maildrop::digest;
 use crate::wire::write_multiline;
 
 /// What a refused `PASS` is answered: the response code RFC 3206 gives a
 /// login the server does not admit.
 pub const REFUSED: &str = "[AUTH] the user or the password is not admitted";
 
+/// One client's session with the maildrop.
 pub struct Session {
     reader: BufReader<TcpStream>,
     writer: TcpStream,
@@ -42,6 +43,20 @@ pub struct Session {
     user: Option<String>,
     /// Whether a login was admitted: the TRANSACTION state.
     admitted: bool,
+}
+
+/// By hand: the check that admits a login is a closure, with no `Debug`.
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("writer", &self.writer)
+            .field("messages", &self.messages.len())
+            .field("deleted", &self.deleted)
+            .field("ids", &self.ids)
+            .field("user", &self.user)
+            .field("admitted", &self.admitted)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Session {
@@ -148,6 +163,10 @@ impl Session {
                     for (i, m) in self.messages.iter().enumerate() {
                         if !self.deleted[i] {
                             use std::fmt::Write as _;
+                            #[expect(
+                                clippy::let_underscore_must_use,
+                                reason = "writing to a String does not fail"
+                            )]
                             let _ = writeln!(lines, "{} {}\r", i + 1, m.len());
                         }
                     }
@@ -155,12 +174,16 @@ impl Session {
                     self.ok("listing follows")?;
                     self.write(lines.as_bytes())?;
                 }
-                "UIDL" => match self.ids.clone() {
+                "UIDL" => match &self.ids {
                     Some(ids) => {
                         let mut lines = String::new();
                         for (i, id) in ids.iter().enumerate() {
                             if !self.deleted[i] {
                                 use std::fmt::Write as _;
+                                #[expect(
+                                    clippy::let_underscore_must_use,
+                                    reason = "writing to a String does not fail"
+                                )]
                                 let _ = writeln!(lines, "{} {id}\r", i + 1);
                             }
                         }
@@ -246,9 +269,7 @@ fn unique_ids(messages: &[Vec<u8>]) -> Vec<String> {
         .iter()
         .map(|message| {
             let before = seen.entry(message.as_slice()).or_insert(0_u32);
-            let mut hasher = DefaultHasher::new();
-            hasher.write(message);
-            let id = format!("{:016x}-{before}", hasher.finish());
+            let id = format!("{:016x}-{before}", digest(message));
             *before += 1;
             id
         })

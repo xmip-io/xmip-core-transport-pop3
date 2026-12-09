@@ -28,6 +28,7 @@ fn pairs(listing: &[u8]) -> Result<Vec<(u32, String)>> {
 }
 
 /// One session in the TRANSACTION state.
+#[derive(Debug)]
 pub struct Client {
     reader: BufReader<TcpStream>,
     writer: TcpStream,

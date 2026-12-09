@@ -66,7 +66,7 @@ use xcore::settings::{Read, Settings};
 /// what POP3 offers. `is_available` asks by trying to log in, which is the
 /// only question the protocol answers.
 #[cfg(feature = "default")]
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct MaildropLock {
     server: String,
     /// Who it logs in as; where its Location names a secret, the secret's
@@ -124,7 +124,7 @@ impl ResourceClaim for MaildropLock {
 }
 
 #[cfg(feature = "default")]
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Pop3Transport {
     server: String,
     delete_after_retrieve: bool,
