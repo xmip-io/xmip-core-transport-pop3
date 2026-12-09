@@ -96,12 +96,19 @@ impl Maildrop {
         let acknowledgements = together(
             listed.len(),
             move |at, verdict| match verdict {
-                Verdict::Accepted if delete => deleting.with(|client| client.delete(numbers[at])),
+                // `together` numbers the verdicts as `listed` is numbered.
+                Verdict::Accepted if delete => numbers.get(at).map_or(Ok(()), |&number| {
+                    deleting.with(|client| client.delete(number))
+                }),
                 Verdict::Accepted | Verdict::Refused(_) | Verdict::Failed => Ok(()),
             },
             // The last verdict quits, committing the deletes; a message let
-            // go without one is marked nothing.
-            move |_| quitting.client().take().map_or(Ok(()), Client::quit),
+            // go without one is marked nothing. The lock is let go before
+            // the `QUIT` is said.
+            move |_| {
+                let left = quitting.client().take();
+                left.map_or(Ok(()), Client::quit)
+            },
         );
         Ok(listed
             .into_iter()
