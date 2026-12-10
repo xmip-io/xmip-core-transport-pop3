@@ -42,6 +42,7 @@ pub type RefusedMail = Refused<String, Option<u64>>;
 
 /// The session a receive listed on, held until its messages' last verdict
 /// (`transport::together`).
+#[derive(Debug)]
 pub struct Maildrop {
     /// `None` once it has quit.
     client: Mutex<Option<Client>>,
@@ -95,12 +96,19 @@ impl Maildrop {
         let acknowledgements = together(
             listed.len(),
             move |at, verdict| match verdict {
-                Verdict::Accepted if delete => deleting.with(|client| client.delete(numbers[at])),
+                // `together` numbers the verdicts as `listed` is numbered.
+                Verdict::Accepted if delete => numbers.get(at).map_or(Ok(()), |&number| {
+                    deleting.with(|client| client.delete(number))
+                }),
                 Verdict::Accepted | Verdict::Refused(_) | Verdict::Failed => Ok(()),
             },
             // The last verdict quits, committing the deletes; a message let
-            // go without one is marked nothing.
-            move |_| quitting.client().take().map_or(Ok(()), Client::quit),
+            // go without one is marked nothing. The lock is let go before
+            // the `QUIT` is said.
+            move |_| {
+                let left = quitting.client().take();
+                left.map_or(Ok(()), Client::quit)
+            },
         );
         Ok(listed
             .into_iter()
@@ -153,8 +161,9 @@ impl Maildrop {
     }
 }
 
-/// A hash of a message's bytes: what says it is the one refused.
-fn digest(bytes: &[u8]) -> u64 {
+/// A hash of a message's bytes: what says it is the one refused, and what
+/// a session's `UIDL` unique-id is made of ([`crate::session`]).
+pub(crate) fn digest(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     hasher.write(bytes);
     hasher.finish()

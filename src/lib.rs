@@ -1,4 +1,9 @@
 #![forbid(unsafe_code)]
+// It reads bytes a Party sent: POP3 commands, replies and messages.
+#![cfg_attr(
+    not(test),
+    warn(clippy::arithmetic_side_effects, clippy::indexing_slicing)
+)]
 
 //! Streams that arrive as mail collected over POP3. One message is one
 //! Stream, its number in the maildrop kept beside it.
@@ -66,7 +71,7 @@ use xcore::settings::{Read, Settings};
 /// what POP3 offers. `is_available` asks by trying to log in, which is the
 /// only question the protocol answers.
 #[cfg(feature = "default")]
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct MaildropLock {
     server: String,
     /// Who it logs in as; where its Location names a secret, the secret's
@@ -124,7 +129,7 @@ impl ResourceClaim for MaildropLock {
 }
 
 #[cfg(feature = "default")]
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Pop3Transport {
     server: String,
     delete_after_retrieve: bool,
@@ -358,6 +363,7 @@ impl Loopback for Pop3Transport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
     use transport::payload::edge_payloads;
     use xcore::settings::Applies;
 
@@ -411,9 +417,9 @@ mod tests {
     #[test]
     fn the_loopback_returns_the_edge_payloads_whole() {
         let transport = Pop3Transport::loopback();
-        assert!(transport.ceiling().is_none());
+        assert_matches!(transport.ceiling(), None);
         for (name, bytes) in edge_payloads() {
-            assert!(transport.refuses(&bytes).is_none(), "{name}");
+            assert_matches!(transport.refuses(&bytes), None, "{name}");
             let arrived = transport
                 .round(&bytes)
                 .unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -559,7 +565,7 @@ mod tests {
             assert!(read.is_empty(), "uidl {uidl}");
             assert_eq!(left, [REFUSED], "uidl {uidl}");
             // A node started again remembers nothing: collected once more.
-            let restarted = Pop3Transport::new(near.server.clone(), login()).timing_out_after(wait);
+            let restarted = Pop3Transport::new(near.server, login()).timing_out_after(wait);
             let (left, read) = round(&far_end, &listener, &restarted, &[REFUSED], uidl);
             assert_eq!(
                 (left, read),
@@ -611,18 +617,22 @@ mod tests {
         let given = [given("user", "orders"), given("timeout", "2s")];
         let near = Pop3Transport::open(&format!("pop3://{address}"), Applies::Receive, &given)
             .expect("built")
-            .presenting(kept.presenting("partner-x.pop3"))
+            .presenting(kept.presenting("location.pop3"))
             .expect("kept");
         let unset = near.receive().expect_err("not set");
         assert!(unset.retryable, "asked again at the next login");
         assert!(unset.message.contains("is not set"), "{unset}");
 
         let check = net::login::only("orders", drawn.clone());
-        kept.set("partner-x.pop3", Password, &format!("{drawn}-wrong"));
+        kept.set("location.pop3", Password, &format!("{drawn}-wrong"));
         let collecting = near.clone();
         let collector = std::thread::spawn(move || collecting.receive().err());
         let left = far_end
-            .accept_one(&listener, vec![b"kept".to_vec()], check.clone())
+            .accept_one(
+                &listener,
+                vec![b"kept".to_vec()],
+                std::sync::Arc::clone(&check),
+            )
             .expect("accepting")
             .serve()
             .expect("serving");
@@ -631,8 +641,8 @@ mod tests {
         assert!(wrong.message.contains(session::REFUSED), "{wrong}");
         assert!(!wrong.retryable, "{wrong}");
 
-        kept.set("partner-x.pop3", Password, &drawn);
-        let collecting = near.clone();
+        kept.set("location.pop3", Password, &drawn);
+        let collecting = near;
         let collector = std::thread::spawn(move || {
             collecting
                 .receive()?

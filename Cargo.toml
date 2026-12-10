@@ -29,6 +29,7 @@ xcore = { workspace = true }
 default = ["declaration", "dep:net"]
 # The declaration alone, with `delete_after_retrieve`'s default.
 declaration = []
+
 [dev-dependencies]
 # The loopback payloads the tests drive, from the capability's test
 # support and never a production build (ADR-0044).

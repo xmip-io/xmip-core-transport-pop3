@@ -71,6 +71,7 @@ pub fn write_multiline(bytes: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn status_lines_read() {
@@ -79,8 +80,8 @@ mod tests {
         assert_eq!(ok.text, "2 messages");
         let err = read_status(&mut &b"-ERR no such message\r\n"[..]).expect("err");
         assert!(!err.ok);
-        assert!(read_status(&mut &b"hello\r\n"[..]).is_err());
-        assert!(read_status(&mut &b""[..]).is_err());
+        assert_matches!(read_status(&mut &b"hello\r\n"[..]), Err(_));
+        assert_matches!(read_status(&mut &b""[..]), Err(_));
         let refused = expect_ok(&mut &b"-ERR nope\r\n"[..], "it").expect_err("refused");
         assert!(!refused.retryable);
     }
@@ -104,6 +105,6 @@ mod tests {
             b"a\r\nb\r\n",
             "a final break survives"
         );
-        assert!(read_multiline(&mut &b"never ends\r\n"[..]).is_err());
+        assert_matches!(read_multiline(&mut &b"never ends\r\n"[..]), Err(_));
     }
 }

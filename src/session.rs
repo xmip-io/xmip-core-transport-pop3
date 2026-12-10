@@ -13,35 +13,69 @@
 //! command but the login's and `QUIT` is served until then. Until
 //! 2026-11-25 the session took any login.
 
-use std::hash::{DefaultHasher, Hasher};
+use std::collections::HashMap;
 use std::io::{BufReader, Write};
 use std::net::{TcpListener, TcpStream};
+use std::ops::Deref;
 use std::time::Duration;
 
 use net::login::{Check, Offer, Offered};
 use transport::error::{Result, classify};
 use transport::socket;
 
+use crate::maildrop::digest;
 use crate::wire::write_multiline;
 
 /// What a refused `PASS` is answered: the response code RFC 3206 gives a
 /// login the server does not admit.
 pub const REFUSED: &str = "[AUTH] the user or the password is not admitted";
 
+/// One message the maildrop holds.
+#[derive(Debug)]
+struct Held {
+    body: Vec<u8>,
+    /// Its `UIDL` unique-id.
+    id: String,
+    /// Marked by `DELE`: deleted at `QUIT`.
+    deleted: bool,
+}
+
+/// What a listing names each message by after its number.
+#[derive(Clone, Copy, Debug)]
+enum Listing {
+    /// `LIST`: its size in octets.
+    Sizes,
+    /// `UIDL`: its unique-id.
+    UniqueIds,
+}
+
+/// One client's session with the maildrop.
 pub struct Session {
     reader: BufReader<TcpStream>,
     writer: TcpStream,
-    messages: Vec<Vec<u8>>,
-    deleted: Vec<bool>,
-    /// Each message's `UIDL` unique-id, `None` where this maildrop answers
-    /// no `UIDL`, an optional command.
-    ids: Option<Vec<String>>,
+    /// The maildrop, in message-number order.
+    held: Vec<Held>,
+    /// Whether `UIDL`, an optional command, is answered.
+    uidl: bool,
     /// What admits a login.
     check: Check,
     /// The user `USER` named, until `PASS` is answered.
     user: Option<String>,
     /// Whether a login was admitted: the TRANSACTION state.
     admitted: bool,
+}
+
+/// By hand: the check that admits a login is a closure, with no `Debug`.
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("writer", &self.writer)
+            .field("messages", &self.held.len())
+            .field("uidl", &self.uidl)
+            .field("user", &self.user)
+            .field("admitted", &self.admitted)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Session {
@@ -68,14 +102,20 @@ impl Session {
     /// Where the connection could not be split or greeted.
     pub fn over(stream: TcpStream, messages: Vec<Vec<u8>>, check: Check) -> Result<Self> {
         let (reader, writer) = socket::split(stream)?;
-        let deleted = vec![false; messages.len()];
-        let ids = Some(unique_ids(&messages));
+        let held = unique_ids(&messages)
+            .into_iter()
+            .zip(messages)
+            .map(|(id, body)| Held {
+                body,
+                id,
+                deleted: false,
+            })
+            .collect();
         let mut session = Self {
             reader,
             writer,
-            messages,
-            deleted,
-            ids,
+            held,
+            uidl: true,
             check,
             user: None,
             admitted: false,
@@ -110,8 +150,8 @@ impl Session {
 
     /// Answer `UIDL` with `-ERR`, as a server without it does.
     #[must_use]
-    pub fn without_uidl(mut self) -> Self {
-        self.ids = None;
+    pub const fn without_uidl(mut self) -> Self {
+        self.uidl = false;
         self
     }
 
@@ -124,7 +164,7 @@ impl Session {
         loop {
             let Some(line) = net::read::line(&mut self.reader)? else {
                 // Dropped: nothing is committed.
-                return Ok(self.messages);
+                return Ok(self.held.into_iter().map(|held| held.body).collect());
             };
             let (verb, argument) = line.split_once(' ').unwrap_or((&line, ""));
             let verb = verb.to_ascii_uppercase();
@@ -139,65 +179,39 @@ impl Session {
             match verb.as_str() {
                 "NOOP" => self.ok("")?,
                 "STAT" => {
-                    let remaining: Vec<&Vec<u8>> = self.live().collect();
-                    let octets: usize = remaining.iter().map(|m| m.len()).sum();
-                    self.ok(&format!("{} {octets}", remaining.len()))?;
+                    let count = self.live().count();
+                    let octets: usize = self.live().map(|(_, held)| held.body.len()).sum();
+                    self.ok(&format!("{count} {octets}"))?;
                 }
-                "LIST" => {
-                    let mut lines = String::new();
-                    for (i, m) in self.messages.iter().enumerate() {
-                        if !self.deleted[i] {
-                            use std::fmt::Write as _;
-                            let _ = writeln!(lines, "{} {}\r", i + 1, m.len());
-                        }
-                    }
-                    lines.push_str(".\r\n");
-                    self.ok("listing follows")?;
-                    self.write(lines.as_bytes())?;
-                }
-                "UIDL" => match self.ids.clone() {
-                    Some(ids) => {
-                        let mut lines = String::new();
-                        for (i, id) in ids.iter().enumerate() {
-                            if !self.deleted[i] {
-                                use std::fmt::Write as _;
-                                let _ = writeln!(lines, "{} {id}\r", i + 1);
-                            }
-                        }
-                        lines.push_str(".\r\n");
-                        self.ok("unique-id listing follows")?;
-                        self.write(lines.as_bytes())?;
-                    }
-                    None => self.err("no UIDL here")?,
-                },
-                "RETR" => match self.index(argument) {
-                    Some(i) => {
+                "LIST" => self.list(Listing::Sizes)?,
+                "UIDL" if self.uidl => self.list(Listing::UniqueIds)?,
+                "UIDL" => self.err("no UIDL here")?,
+                "RETR" => match named(&self.held, argument).map(|held| write_multiline(&held.body))
+                {
+                    Some(body) => {
                         self.ok("message follows")?;
-                        let body = write_multiline(&self.messages[i]);
                         self.write(&body)?;
                     }
                     None => self.err("no such message")?,
                 },
-                "DELE" => match self.index(argument) {
-                    Some(i) => {
-                        self.deleted[i] = true;
+                "DELE" => match named(&mut self.held, argument) {
+                    Some(held) => {
+                        held.deleted = true;
                         self.ok("marked")?;
                     }
                     None => self.err("no such message")?,
                 },
                 "RSET" => {
-                    self.deleted.iter_mut().for_each(|d| *d = false);
+                    self.held.iter_mut().for_each(|held| held.deleted = false);
                     self.ok("")?;
                 }
                 "QUIT" => {
                     self.ok("bye")?;
-                    let deleted = self.deleted;
                     return Ok(self
-                        .messages
+                        .held
                         .into_iter()
-                        .zip(deleted)
-                        .filter(|(_, gone)| !gone)
-                        .map(|(m, _)| m)
+                        .filter(|held| !held.deleted)
+                        .map(|held| held.body)
                         .collect());
                 }
                 _ => self.err("unknown command")?,
@@ -205,18 +219,32 @@ impl Session {
         }
     }
 
-    fn live(&self) -> impl Iterator<Item = &Vec<u8>> {
-        self.messages
-            .iter()
-            .zip(&self.deleted)
-            .filter(|(_, gone)| !**gone)
-            .map(|(m, _)| m)
+    /// Each message not marked deleted, with its number.
+    fn live(&self) -> impl Iterator<Item = (usize, &Held)> {
+        (1..).zip(&self.held).filter(|(_, held)| !held.deleted)
     }
 
-    fn index(&self, argument: &str) -> Option<usize> {
-        let number: usize = argument.trim().parse().ok()?;
-        let i = number.checked_sub(1)?;
-        (i < self.messages.len() && !self.deleted[i]).then_some(i)
+    /// A multi-line listing of each message not marked deleted: its number,
+    /// then what `listing` names it by.
+    fn list(&mut self, listing: Listing) -> Result<()> {
+        use std::fmt::Write as _;
+        let mut lines = String::new();
+        for (n, held) in self.live() {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "writing to a String does not fail"
+            )]
+            let _ = match listing {
+                Listing::Sizes => writeln!(lines, "{n} {}\r", held.body.len()),
+                Listing::UniqueIds => writeln!(lines, "{n} {}\r", held.id),
+            };
+        }
+        lines.push_str(".\r\n");
+        self.ok(match listing {
+            Listing::Sizes => "listing follows",
+            Listing::UniqueIds => "unique-id listing follows",
+        })?;
+        self.write(lines.as_bytes())
     }
 
     fn ok(&mut self, text: &str) -> Result<()> {
@@ -237,19 +265,27 @@ impl Session {
     }
 }
 
+/// The message `argument` numbers, where one not marked deleted has the
+/// number: borrowed to be read or changed, as `held` is.
+fn named<H: Deref<Target = Held>>(held: impl IntoIterator<Item = H>, argument: &str) -> Option<H> {
+    let number: usize = argument.trim().parse().ok()?;
+    held.into_iter()
+        .nth(number.checked_sub(1)?)
+        .filter(|held| !held.deleted)
+}
+
 /// A unique-id for each of `messages` that every session over the same
 /// messages gives it again: a hash of its bytes, and of how many before it
-/// had the same bytes.
+/// had the same bytes. The map is looked up, never iterated, so its order
+/// says nothing.
 fn unique_ids(messages: &[Vec<u8>]) -> Vec<String> {
-    let mut seen = std::collections::HashMap::new();
+    let mut seen = HashMap::new();
     messages
         .iter()
         .map(|message| {
             let before = seen.entry(message.as_slice()).or_insert(0_u32);
-            let mut hasher = DefaultHasher::new();
-            hasher.write(message);
-            let id = format!("{:016x}-{before}", hasher.finish());
-            *before += 1;
+            let id = format!("{:016x}-{before}", digest(message));
+            *before = before.saturating_add(1);
             id
         })
         .collect()

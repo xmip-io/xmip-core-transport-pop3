@@ -28,6 +28,7 @@ fn pairs(listing: &[u8]) -> Result<Vec<(u32, String)>> {
 }
 
 /// One session in the TRANSACTION state.
+#[derive(Debug)]
 pub struct Client {
     reader: BufReader<TcpStream>,
     writer: TcpStream,
@@ -53,9 +54,9 @@ impl Client {
         let (reader, writer) = socket::split(stream)?;
         let mut client = Self { reader, writer };
         expect_ok(&mut client.reader, "the greeting")?;
-        client.say(&format!("USER {}", login.user))?;
+        client.say(format_args!("USER {}", login.user))?;
         expect_ok(&mut client.reader, "the user")?;
-        client.say(&format!("PASS {}", login.password))?;
+        client.say(format_args!("PASS {}", login.password))?;
         expect_ok(&mut client.reader, "the login")?;
         Ok(client)
     }
@@ -66,7 +67,7 @@ impl Client {
     /// # Errors
     /// Where the server refused or the listing did not read.
     pub fn listing(&mut self) -> Result<Vec<(u32, String)>> {
-        self.say("LIST")?;
+        self.say(format_args!("LIST"))?;
         expect_ok(&mut self.reader, "the listing")?;
         pairs(&read_multiline(&mut self.reader)?)
     }
@@ -79,7 +80,7 @@ impl Client {
     /// # Errors
     /// Where the listing did not read.
     pub fn unique_ids(&mut self) -> Result<Option<Vec<(u32, String)>>> {
-        self.say("UIDL")?;
+        self.say(format_args!("UIDL"))?;
         if !read_status(&mut self.reader)?.ok {
             return Ok(None);
         }
@@ -91,7 +92,7 @@ impl Client {
     /// # Errors
     /// Where there is no such message, or it did not read.
     pub fn retrieve(&mut self, number: u32) -> Result<Vec<u8>> {
-        self.say(&format!("RETR {number}"))?;
+        self.say(format_args!("RETR {number}"))?;
         expect_ok(&mut self.reader, "the retrieve")?;
         read_multiline(&mut self.reader)
     }
@@ -101,7 +102,7 @@ impl Client {
     /// # Errors
     /// Where there is no such message.
     pub fn delete(&mut self, number: u32) -> Result<()> {
-        self.say(&format!("DELE {number}"))?;
+        self.say(format_args!("DELE {number}"))?;
         expect_ok(&mut self.reader, "the delete").map(|_| ())
     }
 
@@ -110,11 +111,13 @@ impl Client {
     /// # Errors
     /// Where the server could not commit.
     pub fn quit(mut self) -> Result<()> {
-        self.say("QUIT")?;
+        self.say(format_args!("QUIT"))?;
         expect_ok(&mut self.reader, "the quit").map(|_| ())
     }
 
-    fn say(&mut self, command: &str) -> Result<()> {
+    /// `command` and its line ending, formatted once and written in one
+    /// write.
+    fn say(&mut self, command: std::fmt::Arguments<'_>) -> Result<()> {
         self.writer
             .write_all(format!("{command}\r\n").as_bytes())
             .map_err(|e| classify("writing a command", &e))?;
