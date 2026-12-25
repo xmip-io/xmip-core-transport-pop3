@@ -61,7 +61,7 @@ impl Maildrop {
     pub fn collect(
         mut client: Client,
         most: usize,
-        origin: impl Fn(u32) -> String,
+        server: &str,
         delete: bool,
         refused: &RefusedMail,
     ) -> Result<Vec<Arrived>> {
@@ -88,6 +88,7 @@ impl Maildrop {
             client.quit()?;
             return Ok(Vec::new());
         }
+        let user = client.user.clone();
         let maildrop = Arc::new(Self {
             client: Mutex::new(Some(client)),
         });
@@ -114,6 +115,7 @@ impl Maildrop {
             .into_iter()
             .zip(acknowledgements)
             .map(|((number, name), acknowledgement)| {
+                let uid = unique.then(|| name.clone());
                 let told = if unique {
                     refused.remembering(name, None, acknowledgement)
                 } else {
@@ -121,7 +123,13 @@ impl Maildrop {
                 };
                 let maildrop = Arc::clone(&maildrop);
                 let body = fetched(move || maildrop.with(|client| client.retrieve(number)));
-                Arrived::new(origin(number), body, told).detected()
+                let arrival =
+                    Arrived::new(format!("pop3://{server}/msg/{number}"), body, told).detected();
+                if let Some(id) = uid {
+                    arrival.with_record(&["pop3", server, &user, &id])
+                } else {
+                    arrival
+                }
             })
             .collect())
     }

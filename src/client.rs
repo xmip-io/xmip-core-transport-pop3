@@ -30,6 +30,7 @@ fn pairs(listing: &[u8]) -> Result<Vec<(u32, String)>> {
 /// One session in the TRANSACTION state.
 #[derive(Debug)]
 pub struct Client {
+    pub(crate) user: String,
     reader: BufReader<TcpStream>,
     writer: TcpStream,
 }
@@ -52,7 +53,11 @@ impl Client {
     /// Where the server did not greet or refused the login.
     pub fn over(stream: TcpStream, login: &Login) -> Result<Self> {
         let (reader, writer) = socket::split(stream)?;
-        let mut client = Self { reader, writer };
+        let mut client = Self {
+            reader,
+            writer,
+            user: login.user.clone(),
+        };
         expect_ok(&mut client.reader, "the greeting")?;
         client.say(format_args!("USER {}", login.user))?;
         expect_ok(&mut client.reader, "the user")?;

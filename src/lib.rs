@@ -204,7 +204,7 @@ impl Pop3Transport {
         Maildrop::collect(
             client,
             most,
-            |number| format!("pop3://{server}/msg/{number}"),
+            server,
             self.delete_after_retrieve,
             &self.refused,
         )
@@ -469,6 +469,7 @@ mod tests {
             assert!(arrived.iter().all(Arrived::defers));
             // The first read and failed, the second refused, the third
             // accepted: the last verdict quits.
+            assert!(arrived[0].source_record().is_some());
             let (_, mut body, acknowledgement) = arrived.remove(0).into_parts();
             let mut read = Vec::new();
             std::io::Read::read_to_end(&mut body, &mut read).expect("reading");
