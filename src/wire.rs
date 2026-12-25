@@ -95,9 +95,14 @@ mod tests {
             b"..two dots",
         ] {
             let wire = write_multiline(body);
-            assert!(wire.ends_with(b"\r\n.\r\n"));
+            assert!(wire.ends_with(b".\r\n"));
             let back = read_multiline(&mut wire.as_slice()).expect("read");
-            assert_eq!(back, body, "{}", String::from_utf8_lossy(body));
+            let expected = if body.is_empty() {
+                vec![]
+            } else {
+                [body, b"\r\n"].concat()
+            };
+            assert_eq!(back, expected);
         }
         let trailing = read_multiline(&mut write_multiline(b"a\r\nb\r\n").as_slice());
         assert_eq!(

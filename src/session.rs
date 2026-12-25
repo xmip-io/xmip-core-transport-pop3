@@ -24,7 +24,7 @@ use transport::error::{Result, classify};
 use transport::socket;
 
 use crate::maildrop::digest;
-use crate::wire::write_multiline;
+use transport::stuffed::{Framing, OCTETS, mail_size};
 
 /// What a refused `PASS` is answered: the response code RFC 3206 gives a
 /// login the server does not admit.
@@ -178,16 +178,27 @@ impl Session {
             }
             match verb.as_str() {
                 "NOOP" => self.ok("")?,
+                "CAPA" => {
+                    self.ok("capabilities follow")?;
+                    let uidl = if self.uidl { "UIDL\r\n" } else { "" };
+                    self.write(format!("{uidl}{OCTETS}\r\n.\r\n").as_bytes())?;
+                }
                 "STAT" => {
                     let count = self.live().count();
-                    let octets: usize = self.live().map(|(_, held)| held.body.len()).sum();
+                    let octets: usize = self.live().map(|(_, held)| mail_size(&held.body)).sum();
                     self.ok(&format!("{count} {octets}"))?;
                 }
                 "LIST" => self.list(Listing::Sizes)?,
                 "UIDL" if self.uidl => self.list(Listing::UniqueIds)?,
                 "UIDL" => self.err("no UIDL here")?,
-                "RETR" => match named(&self.held, argument).map(|held| write_multiline(&held.body))
-                {
+                "RETR" | "XGET" => match named(&self.held, argument).map(|held| {
+                    let framing = if verb == "XGET" {
+                        Framing::Octets
+                    } else {
+                        Framing::Mail
+                    };
+                    framing.encode(&held.body)
+                }) {
                     Some(body) => {
                         self.ok("message follows")?;
                         self.write(&body)?;
@@ -235,7 +246,7 @@ impl Session {
                 reason = "writing to a String does not fail"
             )]
             let _ = match listing {
-                Listing::Sizes => writeln!(lines, "{n} {}\r", held.body.len()),
+                Listing::Sizes => writeln!(lines, "{n} {}\r", mail_size(&held.body)),
                 Listing::UniqueIds => writeln!(lines, "{n} {}\r", held.id),
             };
         }

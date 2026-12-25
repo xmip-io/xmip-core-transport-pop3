@@ -2,6 +2,17 @@
 
 Post Office Protocol version 3 (POP3, RFC 1939) transport: one collected message is one Stream, its number in the maildrop beside it. A Receive Location logs in, lists the maildrop, retrieves each message and deletes what its receive cycle accepted, the deletes committed at `QUIT`. It only receives: the send half of mail is the smtp technology. A technology of [xmip-core-transport](https://github.com/xmip-io/xmip-core-transport).
 
+## Mail lines and exact Streams
+
+Standard `RETR` keeps the final CRLF. The maildrop completes an unfinished
+last line once, and includes that change in `LIST` and `STAT`. An empty
+message has zero octets. The final dot line never counts towards the size.
+
+After login the collector asks for `CAPA`. When the maildrop advertises
+`X-XMIP-OCTETS`, the collector selects `XGET` with the message number.
+This uses a separate framing CRLF and preserves the exact stored bytes.
+Without this capability, including when `CAPA` is refused, it uses `RETR`.
+
 ## Collecting
 
 A receive connects, logs in and quits every time, unlike the broker, SQL and file-share technologies, whose receives keep their session in the capability's pool. That is POP3's own: a session holds the maildrop as it was at login, sees nothing that arrives after, and commits its deletes only at `QUIT` (RFC 1939 sections 6 and 8), so a kept session would neither find new mail nor ever remove what it retrieved.

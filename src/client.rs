@@ -7,6 +7,7 @@ use std::net::TcpStream;
 use std::time::Duration;
 
 use transport::error::{Result, classify, protocol_error};
+use transport::stuffed::{Framing, OCTETS};
 use transport::{Login, socket};
 
 use crate::wire::{expect_ok, read_multiline, read_status};
@@ -33,6 +34,7 @@ pub struct Client {
     pub(crate) user: String,
     reader: BufReader<TcpStream>,
     writer: TcpStream,
+    framing: Framing,
 }
 
 impl Client {
@@ -57,12 +59,23 @@ impl Client {
             reader,
             writer,
             user: login.user.clone(),
+            framing: Framing::Mail,
         };
         expect_ok(&mut client.reader, "the greeting")?;
         client.say(format_args!("USER {}", login.user))?;
         expect_ok(&mut client.reader, "the user")?;
         client.say(format_args!("PASS {}", login.password))?;
         expect_ok(&mut client.reader, "the login")?;
+        client.say(format_args!("CAPA"))?;
+        if read_status(&mut client.reader)?.ok {
+            let features = read_multiline(&mut client.reader)?;
+            if features.split(|&byte| byte == b'\n').any(|line| {
+                line.strip_suffix(b"\r")
+                    .is_some_and(|name| name.eq_ignore_ascii_case(OCTETS.as_bytes()))
+            }) {
+                client.framing = Framing::Octets;
+            }
+        }
         Ok(client)
     }
 
@@ -97,9 +110,13 @@ impl Client {
     /// # Errors
     /// Where there is no such message, or it did not read.
     pub fn retrieve(&mut self, number: u32) -> Result<Vec<u8>> {
-        self.say(format_args!("RETR {number}"))?;
+        let command = match self.framing {
+            Framing::Octets => "XGET",
+            Framing::Mail => "RETR",
+        };
+        self.say(format_args!("{command} {number}"))?;
         expect_ok(&mut self.reader, "the retrieve")?;
-        read_multiline(&mut self.reader)
+        self.framing.read(&mut self.reader, net::MAX_BODY)
     }
 
     /// Mark message `number` for deletion at QUIT.
