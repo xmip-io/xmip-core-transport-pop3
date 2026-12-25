@@ -117,9 +117,9 @@ impl Maildrop {
             .map(|((number, name), acknowledgement)| {
                 let uid = unique.then(|| name.clone());
                 let told = if unique {
-                    refused.remembering(name, None, acknowledgement)
+                    refused.retained(name, None, acknowledgement, !delete)
                 } else {
-                    Self::hashed(&maildrop, refused, number, name, acknowledgement)
+                    Self::hashed(&maildrop, refused, number, name, acknowledgement, !delete)
                 };
                 let maildrop = Arc::clone(&maildrop);
                 let body = fetched(move || maildrop.with(|client| client.retrieve(number)));
@@ -145,10 +145,12 @@ impl Maildrop {
         number: u32,
         name: String,
         told: Acknowledgement,
+        leave: bool,
     ) -> Acknowledgement {
         let (maildrop, refused) = (Arc::clone(maildrop), refused.clone());
         Acknowledgement::deferred(move |verdict| {
-            if matches!(verdict, Verdict::Refused(_))
+            if (matches!(verdict, Verdict::Refused(_))
+                || (leave && matches!(verdict, Verdict::Accepted)))
                 && let Ok(bytes) = maildrop.with(|client| client.retrieve(number))
             {
                 refused.remember(name, Some(digest(&bytes)));
