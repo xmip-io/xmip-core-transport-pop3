@@ -270,13 +270,7 @@ impl Configured for Pop3Transport {
     /// The password is the secret the Location names, never a setting; the
     /// login is built without it.
     fn configured(address: &str, settings: &Read) -> Result<Self> {
-        let login = Login {
-            user: settings
-                .optional_text("user")
-                .unwrap_or_default()
-                .to_string(),
-            password: String::new(),
-        };
+        let login = Login::new(settings.optional_text("user").unwrap_or_default(), "");
         let mut transport = Self::new(address, login);
         if settings.optional_boolean("delete_after_retrieve") == Some(false) {
             transport = transport.leaving_mail();
@@ -309,10 +303,7 @@ impl Pop3Transport {
     /// speaks server; the protocol is the same RFC 1939 either way.
     #[must_use]
     pub fn loopback() -> Self {
-        let login = Login {
-            user: "probe".to_string(),
-            password: "probe".to_string(),
-        };
+        let login = Login::new("probe", "probe");
         Self::new("127.0.0.1:0", login).timing_out_after(LOOPBACK_TIMEOUT)
     }
 }
@@ -347,7 +338,7 @@ impl Loopback for Pop3Transport {
     /// collector presents.
     fn send_to(&self, address: &str, payload: &[u8]) -> Result<()> {
         let login = self.lock.presented()?;
-        let check = net::login::only(login.user, login.password);
+        let check = net::login::only(login.user, login.password.as_str());
         let stream = socket::connect_tcp(address, self.lock.timeout)?;
         let left = Session::over(stream, vec![payload.to_vec()], check)?.serve()?;
         if left.is_empty() {
@@ -368,16 +359,13 @@ mod tests {
     use xcore::settings::Applies;
 
     fn login() -> Login {
-        Login {
-            user: "orders".into(),
-            password: "secret".into(),
-        }
+        Login::new("orders", "secret")
     }
 
     /// The check a far end admits [`login`] by, and no other.
     fn admitting() -> Check {
         let login = login();
-        net::login::only(login.user, login.password)
+        net::login::only(login.user, login.password.as_str())
     }
 
     #[test]

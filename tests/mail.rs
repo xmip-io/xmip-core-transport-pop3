@@ -32,10 +32,7 @@ fn a_maildrop_without_extensions_supplies_the_final_line_ending() {
             }
         }
     });
-    let login = Login {
-        user: "orders".into(),
-        password: "secret".into(),
-    };
+    let login = Login::new("orders", "secret");
     let mut client = Client::connect(&address, &login, Some(LOOPBACK_TIMEOUT)).expect("open");
     assert_eq!(client.retrieve(1).expect("message"), b".hello\r\n");
     server.join().expect("server");

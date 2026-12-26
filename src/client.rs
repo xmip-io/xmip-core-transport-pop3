@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use transport::error::{Result, classify, protocol_error};
 use transport::stuffed::{Framing, OCTETS};
-use transport::{Login, socket};
+use transport::{Login, login_line, socket};
 
 use crate::wire::{expect_ok, read_multiline, read_status};
 
@@ -64,7 +64,7 @@ impl Client {
         expect_ok(&mut client.reader, "the greeting")?;
         client.say(format_args!("USER {}", login.user))?;
         expect_ok(&mut client.reader, "the user")?;
-        client.say(format_args!("PASS {}", login.password))?;
+        client.say(format_args!("PASS {}", login.password.as_str()))?;
         expect_ok(&mut client.reader, "the login")?;
         client.say(format_args!("CAPA"))?;
         if read_status(&mut client.reader)?.ok {
@@ -140,8 +140,9 @@ impl Client {
     /// `command` and its line ending, formatted once and written in one
     /// write.
     fn say(&mut self, command: std::fmt::Arguments<'_>) -> Result<()> {
-        self.writer
-            .write_all(format!("{command}\r\n").as_bytes())
+        let mut line = login_line();
+        write!(line, "{command}\r\n")
+            .and_then(|()| self.writer.write_all(&line))
             .map_err(|e| classify("writing a command", &e))?;
         self.writer
             .flush()
